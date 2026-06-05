@@ -114,6 +114,12 @@ export default class TaskAggregatesPlugin extends Plugin {
 				}
 			})
 		);
+
+		this.addCommand({
+			id: "recompute-all",
+			name: "Recompute all project notes",
+			callback: () => this.processAllProjectFiles(),
+		});
 	}
 
 	private async processAllProjectFiles(): Promise<void> {
