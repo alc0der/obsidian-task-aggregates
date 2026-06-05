@@ -1,6 +1,5 @@
-import { Notice, Plugin, TFile } from "obsidian";
+import { Plugin, TFile } from "obsidian";
 
-// Highest → lowest priority order
 const PRIORITY_EMOJIS = ["🔺", "⏫", "🔼", "🔽", "⏬"] as const;
 type PriorityEmoji = (typeof PRIORITY_EMOJIS)[number];
 type ProgressStatus = "todo" | "on-hold" | "in-progress" | "done";
@@ -14,6 +13,8 @@ function stripFrontmatter(content: string): string {
 	return content.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, "");
 }
 
+// Parses simple scalar frontmatter values. Handles plain strings, quoted
+// strings, and [[wikilink]] values (stripped to their inner name).
 function parseFrontmatter(content: string): Record<string, string | undefined> {
 	const fmMatch = content.match(/^---\r?\n([\s\S]*?)\r?\n---/);
 	if (!fmMatch) return {};
@@ -23,9 +24,12 @@ function parseFrontmatter(content: string): Record<string, string | undefined> {
 		const kv = line.match(/^([\w-]+):\s*(.*?)\s*$/);
 		if (!kv) continue;
 		let value = kv[2];
+		// Strip surrounding quotes
 		if (value.length >= 2 && value[0] === value[value.length - 1] && /^["']/.test(value)) {
 			value = value.slice(1, -1);
 		}
+		// Strip [[wikilink]] brackets
+		value = value.replace(/^\[\[(.+)\]\]$/, "$1");
 		result[kv[1]] = value || undefined;
 	}
 	return result;
@@ -81,7 +85,6 @@ function computeAggregates(content: string): Aggregates {
 	return { progress, priority };
 }
 
-// Rewrites progress and priority lines directly in the raw frontmatter block.
 function applyToRawContent(
 	content: string,
 	progress: ProgressStatus | null,
@@ -118,71 +121,34 @@ export default class TaskAggregatesPlugin extends Plugin {
 			name: "Recompute all project notes",
 			callback: () => this.processAllProjectFiles(),
 		});
-
-		this.addCommand({
-			id: "debug-active",
-			name: "Debug active note",
-			callback: async () => {
-				const file = this.app.workspace.getActiveFile();
-				if (!file) { new Notice("No active file"); return; }
-
-				const content = await this.app.vault.read(file);
-				const rawFm = parseFrontmatter(content);
-				const body = stripFrontmatter(content);
-				const { progress, priority } = computeAggregates(content);
-
-				const projectValue = (rawFm["project"] ?? "").replace(/^\[\[(.+)\]\]$/, "$1");
-				new Notice(
-					`File: ${file.basename}\n` +
-					`fm.project: "${rawFm["project"]}"\n` +
-					`basename: "${file.basename}"\n` +
-					`scope match: ${projectValue === file.basename}\n` +
-					`body length: ${body.length}\n` +
-					`body preview: ${JSON.stringify(body.slice(0, 60))}\n` +
-					`computed progress: ${progress}\n` +
-					`computed priority: ${priority}\n` +
-					`current progress: ${rawFm["progress"]}\n` +
-					`current priority: ${rawFm["priority"]}`,
-					15000
-				);
-			},
-		});
 	}
 
 	private async processAllProjectFiles(): Promise<void> {
 		const files = this.app.vault.getMarkdownFiles();
-		let updated = 0, scoped = 0;
 		for (const file of files) {
 			try {
-				const result = await this.processFile(file);
-				if (result !== "skipped") scoped++;
-				if (result === "updated") updated++;
+				await this.processFile(file);
 			} catch (e) {
 				console.error(`[TaskAggregates] error processing ${file.path}:`, e);
 			}
 		}
-		new Notice(`Task Aggregates: ${updated} updated, ${scoped} project note(s) found`);
 	}
 
-	private async processFile(file: TFile): Promise<"skipped" | "no-change" | "updated"> {
+	private async processFile(file: TFile): Promise<void> {
 		const content = await this.app.vault.read(file);
 		const rawFm = parseFrontmatter(content);
 
-		const projectValue = (rawFm["project"] ?? "").replace(/^\[\[(.+)\]\]$/, "$1");
-		if (projectValue !== file.basename) return "skipped";
+		if (rawFm["project"] !== file.basename) return;
 
 		const { progress, priority } = computeAggregates(content);
-		console.log(`[TaskAggregates] ${file.basename}: fm.project="${rawFm["project"]}" → progress=${progress} priority=${priority} (was: ${rawFm["progress"]} / ${rawFm["priority"]})`);
 
 		if ((rawFm["progress"] ?? undefined) === (progress ?? undefined) &&
 			(rawFm["priority"] ?? undefined) === (priority ?? undefined)) {
-			return "no-change";
+			return;
 		}
 
 		await this.app.vault.process(file, (current) =>
 			applyToRawContent(current, progress, priority)
 		);
-
-		return "updated";
 	}
 }
