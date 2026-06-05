@@ -117,38 +117,45 @@ export default class TaskAggregatesPlugin extends Plugin {
 			id: "recompute-all",
 			name: "Recompute all project notes",
 			callback: async () => {
-				const { updated, total } = await this.processAllProjectFiles();
-				new Notice(`Task Aggregates: updated ${updated} of ${total} project note(s)`);
+				const { updated, scoped } = await this.processAllProjectFiles();
+				new Notice(`Task Aggregates: ${updated} updated, ${scoped} project note(s) found`);
 			},
 		});
 	}
 
-	private async processAllProjectFiles(): Promise<{ updated: number; total: number }> {
+	private async processAllProjectFiles(): Promise<{ updated: number; scoped: number }> {
 		const files = this.app.vault.getMarkdownFiles();
-		const results = await Promise.allSettled(files.map(f => this.processFile(f)));
-		const updated = results.filter(r => r.status === "fulfilled" && r.value).length;
-		const total = results.filter(r => r.status === "fulfilled" && r.value !== null).length;
-		return { updated, total };
+		let updated = 0, scoped = 0;
+		for (const file of files) {
+			try {
+				const result = await this.processFile(file);
+				if (result !== "skipped") scoped++;
+				if (result === "updated") updated++;
+			} catch (e) {
+				console.error(`[TaskAggregates] error processing ${file.path}:`, e);
+			}
+		}
+		return { updated, scoped };
 	}
 
-	private async processFile(file: TFile): Promise<boolean> {
-		const content = await this.app.vault.cachedRead(file);
+	private async processFile(file: TFile): Promise<"skipped" | "no-change" | "updated"> {
+		const content = await this.app.vault.read(file);
 		const rawFm = parseFrontmatter(content);
 
-		if (rawFm["project"] !== file.basename) return false;
+		if (rawFm["project"] !== file.basename) return "skipped";
 
 		const { progress, priority } = computeAggregates(content);
+		console.log(`[TaskAggregates] ${file.basename}: fm.project="${rawFm["project"]}" → progress=${progress} priority=${priority} (was: ${rawFm["progress"]} / ${rawFm["priority"]})`);
 
-		// Skip write if nothing changed — avoids re-triggering the modify event
 		if ((rawFm["progress"] ?? undefined) === (progress ?? undefined) &&
 			(rawFm["priority"] ?? undefined) === (priority ?? undefined)) {
-			return false;
+			return "no-change";
 		}
 
 		await this.app.vault.process(file, (current) =>
 			applyToRawContent(current, progress, priority)
 		);
 
-		return true;
+		return "updated";
 	}
 }
