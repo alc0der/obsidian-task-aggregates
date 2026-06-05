@@ -116,14 +116,39 @@ export default class TaskAggregatesPlugin extends Plugin {
 		this.addCommand({
 			id: "recompute-all",
 			name: "Recompute all project notes",
+			callback: () => this.processAllProjectFiles(),
+		});
+
+		this.addCommand({
+			id: "debug-active",
+			name: "Debug active note",
 			callback: async () => {
-				const { updated, scoped } = await this.processAllProjectFiles();
-				new Notice(`Task Aggregates: ${updated} updated, ${scoped} project note(s) found`);
+				const file = this.app.workspace.getActiveFile();
+				if (!file) { new Notice("No active file"); return; }
+
+				const content = await this.app.vault.read(file);
+				const rawFm = parseFrontmatter(content);
+				const body = stripFrontmatter(content);
+				const { progress, priority } = computeAggregates(content);
+
+				new Notice(
+					`File: ${file.basename}\n` +
+					`fm.project: "${rawFm["project"]}"\n` +
+					`basename: "${file.basename}"\n` +
+					`scope match: ${rawFm["project"] === file.basename}\n` +
+					`body length: ${body.length}\n` +
+					`body preview: ${JSON.stringify(body.slice(0, 60))}\n` +
+					`computed progress: ${progress}\n` +
+					`computed priority: ${priority}\n` +
+					`current progress: ${rawFm["progress"]}\n` +
+					`current priority: ${rawFm["priority"]}`,
+					15000
+				);
 			},
 		});
 	}
 
-	private async processAllProjectFiles(): Promise<{ updated: number; scoped: number }> {
+	private async processAllProjectFiles(): Promise<void> {
 		const files = this.app.vault.getMarkdownFiles();
 		let updated = 0, scoped = 0;
 		for (const file of files) {
@@ -135,7 +160,7 @@ export default class TaskAggregatesPlugin extends Plugin {
 				console.error(`[TaskAggregates] error processing ${file.path}:`, e);
 			}
 		}
-		return { updated, scoped };
+		new Notice(`Task Aggregates: ${updated} updated, ${scoped} project note(s) found`);
 	}
 
 	private async processFile(file: TFile): Promise<"skipped" | "no-change" | "updated"> {
