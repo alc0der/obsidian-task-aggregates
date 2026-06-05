@@ -131,11 +131,12 @@ export default class TaskAggregatesPlugin extends Plugin {
 				const body = stripFrontmatter(content);
 				const { progress, priority } = computeAggregates(content);
 
+				const projectValue = (rawFm["project"] ?? "").replace(/^\[\[(.+)\]\]$/, "$1");
 				new Notice(
 					`File: ${file.basename}\n` +
 					`fm.project: "${rawFm["project"]}"\n` +
 					`basename: "${file.basename}"\n` +
-					`scope match: ${rawFm["project"] === file.basename}\n` +
+					`scope match: ${projectValue === file.basename}\n` +
 					`body length: ${body.length}\n` +
 					`body preview: ${JSON.stringify(body.slice(0, 60))}\n` +
 					`computed progress: ${progress}\n` +
@@ -167,7 +168,8 @@ export default class TaskAggregatesPlugin extends Plugin {
 		const content = await this.app.vault.read(file);
 		const rawFm = parseFrontmatter(content);
 
-		if (rawFm["project"] !== file.basename) return "skipped";
+		const projectValue = (rawFm["project"] ?? "").replace(/^\[\[(.+)\]\]$/, "$1");
+		if (projectValue !== file.basename) return "skipped";
 
 		const { progress, priority } = computeAggregates(content);
 		console.log(`[TaskAggregates] ${file.basename}: fm.project="${rawFm["project"]}" → progress=${progress} priority=${priority} (was: ${rawFm["progress"]} / ${rawFm["priority"]})`);
