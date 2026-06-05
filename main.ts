@@ -14,6 +14,26 @@ function stripFrontmatter(content: string): string {
 	return content.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, "");
 }
 
+// Parses simple scalar frontmatter values (string, unquoted). Good enough for
+// project/progress/priority which are always plain strings or emojis.
+function parseFrontmatter(content: string): Record<string, string | undefined> {
+	const fmMatch = content.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+	if (!fmMatch) return {};
+
+	const result: Record<string, string | undefined> = {};
+	for (const line of fmMatch[1].split(/\r?\n/)) {
+		const kv = line.match(/^([\w-]+):\s*(.*?)\s*$/);
+		if (!kv) continue;
+		let value = kv[2];
+		// Strip surrounding quotes
+		if (value.length >= 2 && value[0] === value[value.length - 1] && /^["']/.test(value)) {
+			value = value.slice(1, -1);
+		}
+		result[kv[1]] = value || undefined;
+	}
+	return result;
+}
+
 function computeAggregates(content: string): Aggregates {
 	const body = stripFrontmatter(content);
 	const taskRegex = /^\s*-\s+\[(.)\]\s+(.*)/gm;
@@ -50,8 +70,6 @@ function computeAggregates(content: string): Aggregates {
 				break;
 		}
 
-		// non-done = status is not x or X (includes cancelled by spec, but cancelled
-		// is already skipped above — so only todo/on-hold/in-progress reach here)
 		if (statusChar !== "x" && statusChar !== "X") {
 			nonDoneTexts.push(taskText);
 		}
@@ -63,7 +81,7 @@ function computeAggregates(content: string): Aggregates {
 		if (hasTodo) progress = "todo";
 		else if (hasOnHold) progress = "on-hold";
 		else if (hasInProgress) progress = "in-progress";
-		else progress = "done"; // hasDone must be true here
+		else progress = "done";
 	}
 
 	// Priority: first (highest) emoji found in any non-done task text
@@ -87,10 +105,13 @@ export default class TaskAggregatesPlugin extends Plugin {
 			this.processAllProjectFiles();
 		});
 
-		// Recompute on every file change (after metadata cache is refreshed)
+		// vault 'modify' fires on every save — reliable even for body-only edits
+		// (metadataCache 'changed' only fires when links/headings/frontmatter change)
 		this.registerEvent(
-			this.app.metadataCache.on("changed", (file) => {
-				this.processFile(file);
+			this.app.vault.on("modify", (file) => {
+				if (file instanceof TFile && file.extension === "md") {
+					this.processFile(file);
+				}
 			})
 		);
 	}
@@ -101,21 +122,19 @@ export default class TaskAggregatesPlugin extends Plugin {
 	}
 
 	private async processFile(file: TFile): Promise<void> {
-		const cache = this.app.metadataCache.getFileCache(file);
-		const fm = cache?.frontmatter;
+		const content = await this.app.vault.read(file);
+		const rawFm = parseFrontmatter(content);
 
 		// Scope: only process notes whose `project` property equals the file's own stem
-		if (!fm || fm["project"] !== file.basename) return;
+		if (rawFm["project"] !== file.basename) return;
 
-		const content = await this.app.vault.read(file);
 		const { progress, priority } = computeAggregates(content);
 
-		// Treat null (should-be-absent) as undefined for comparison against frontmatter
 		const targetProgress = progress ?? undefined;
 		const targetPriority = priority ?? undefined;
 
-		// Skip write if nothing changed — avoids spurious modify events
-		if (fm["progress"] === targetProgress && fm["priority"] === targetPriority) {
+		// Skip write if nothing changed — avoids re-triggering the modify event
+		if (rawFm["progress"] === targetProgress && rawFm["priority"] === targetPriority) {
 			return;
 		}
 
