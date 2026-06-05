@@ -1,4 +1,4 @@
-import { Plugin, TFile } from "obsidian";
+import { Notice, Plugin, TFile } from "obsidian";
 
 // Highest → lowest priority order
 const PRIORITY_EMOJIS = ["🔺", "⏫", "🔼", "🔽", "⏬"] as const;
@@ -14,8 +14,6 @@ function stripFrontmatter(content: string): string {
 	return content.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, "");
 }
 
-// Parses simple scalar frontmatter values (string, unquoted). Good enough for
-// project/progress/priority which are always plain strings or emojis.
 function parseFrontmatter(content: string): Record<string, string | undefined> {
 	const fmMatch = content.match(/^---\r?\n([\s\S]*?)\r?\n---/);
 	if (!fmMatch) return {};
@@ -25,7 +23,6 @@ function parseFrontmatter(content: string): Record<string, string | undefined> {
 		const kv = line.match(/^([\w-]+):\s*(.*?)\s*$/);
 		if (!kv) continue;
 		let value = kv[2];
-		// Strip surrounding quotes
 		if (value.length >= 2 && value[0] === value[value.length - 1] && /^["']/.test(value)) {
 			value = value.slice(1, -1);
 		}
@@ -50,24 +47,15 @@ function computeAggregates(content: string): Aggregates {
 		const statusChar = match[1];
 		const taskText = match[2];
 
-		if (statusChar === "-") continue; // cancelled — excluded from all aggregates
+		if (statusChar === "-") continue;
 
 		hasNonCancelled = true;
 
 		switch (statusChar) {
-			case " ":
-				hasTodo = true;
-				break;
-			case "h":
-				hasOnHold = true;
-				break;
-			case "/":
-				hasInProgress = true;
-				break;
-			case "x":
-			case "X":
-				hasDone = true;
-				break;
+			case " ": hasTodo = true; break;
+			case "h": hasOnHold = true; break;
+			case "/": hasInProgress = true; break;
+			case "x": case "X": hasDone = true; break;
 		}
 
 		if (statusChar !== "x" && statusChar !== "X") {
@@ -75,7 +63,6 @@ function computeAggregates(content: string): Aggregates {
 		}
 	}
 
-	// Progress: return worst (least-progressed) non-cancelled status
 	let progress: ProgressStatus | null = null;
 	if (hasNonCancelled) {
 		if (hasTodo) progress = "todo";
@@ -84,29 +71,40 @@ function computeAggregates(content: string): Aggregates {
 		else progress = "done";
 	}
 
-	// Priority: first (highest) emoji found in any non-done task text
 	let priority: PriorityEmoji | null = null;
 	outer: for (const emoji of PRIORITY_EMOJIS) {
 		for (const text of nonDoneTexts) {
-			if (text.includes(emoji)) {
-				priority = emoji;
-				break outer;
-			}
+			if (text.includes(emoji)) { priority = emoji; break outer; }
 		}
 	}
 
 	return { progress, priority };
 }
 
+// Rewrites progress and priority lines directly in the raw frontmatter block.
+function applyToRawContent(
+	content: string,
+	progress: ProgressStatus | null,
+	priority: PriorityEmoji | null,
+): string {
+	const fmMatch = content.match(/^(---\r?\n)([\s\S]*?)(\r?\n---(?:\r?\n|$))/);
+	if (!fmMatch) return content;
+
+	const sep = content.includes("\r\n") ? "\r\n" : "\n";
+	const lines = fmMatch[2].split(/\r?\n/).filter(l => !/^(progress|priority):\s*/.test(l));
+
+	if (progress !== null) lines.push(`progress: ${progress}`);
+	if (priority !== null) lines.push(`priority: ${priority}`);
+
+	return fmMatch[1] + lines.join(sep) + fmMatch[3] + content.slice(fmMatch[0].length);
+}
+
 export default class TaskAggregatesPlugin extends Plugin {
 	async onload() {
-		// Recompute all project files once the workspace is ready
 		this.app.workspace.onLayoutReady(() => {
 			this.processAllProjectFiles();
 		});
 
-		// vault 'modify' fires on every save — reliable even for body-only edits
-		// (metadataCache 'changed' only fires when links/headings/frontmatter change)
 		this.registerEvent(
 			this.app.vault.on("modify", (file) => {
 				if (file instanceof TFile && file.extension === "md") {
@@ -118,44 +116,39 @@ export default class TaskAggregatesPlugin extends Plugin {
 		this.addCommand({
 			id: "recompute-all",
 			name: "Recompute all project notes",
-			callback: () => this.processAllProjectFiles(),
+			callback: async () => {
+				const { updated, total } = await this.processAllProjectFiles();
+				new Notice(`Task Aggregates: updated ${updated} of ${total} project note(s)`);
+			},
 		});
 	}
 
-	private async processAllProjectFiles(): Promise<void> {
+	private async processAllProjectFiles(): Promise<{ updated: number; total: number }> {
 		const files = this.app.vault.getMarkdownFiles();
-		await Promise.all(files.map((f) => this.processFile(f)));
+		const results = await Promise.allSettled(files.map(f => this.processFile(f)));
+		const updated = results.filter(r => r.status === "fulfilled" && r.value).length;
+		const total = results.filter(r => r.status === "fulfilled" && r.value !== null).length;
+		return { updated, total };
 	}
 
-	private async processFile(file: TFile): Promise<void> {
-		const content = await this.app.vault.read(file);
+	private async processFile(file: TFile): Promise<boolean> {
+		const content = await this.app.vault.cachedRead(file);
 		const rawFm = parseFrontmatter(content);
 
-		// Scope: only process notes whose `project` property equals the file's own stem
-		if (rawFm["project"] !== file.basename) return;
+		if (rawFm["project"] !== file.basename) return false;
 
 		const { progress, priority } = computeAggregates(content);
 
-		const targetProgress = progress ?? undefined;
-		const targetPriority = priority ?? undefined;
-
 		// Skip write if nothing changed — avoids re-triggering the modify event
-		if (rawFm["progress"] === targetProgress && rawFm["priority"] === targetPriority) {
-			return;
+		if ((rawFm["progress"] ?? undefined) === (progress ?? undefined) &&
+			(rawFm["priority"] ?? undefined) === (priority ?? undefined)) {
+			return false;
 		}
 
-		await this.app.fileManager.processFrontMatter(file, (frontmatter) => {
-			if (progress !== null) {
-				frontmatter["progress"] = progress;
-			} else {
-				delete frontmatter["progress"];
-			}
+		await this.app.vault.process(file, (current) =>
+			applyToRawContent(current, progress, priority)
+		);
 
-			if (priority !== null) {
-				frontmatter["priority"] = priority;
-			} else {
-				delete frontmatter["priority"];
-			}
-		});
+		return true;
 	}
 }
