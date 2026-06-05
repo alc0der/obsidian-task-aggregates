@@ -1,0 +1,10 @@
+{
+  "id": "obsidian-task-aggregates",
+  "name": "Task Aggregates",
+  "version": "1.0.0",
+  "minAppVersion": "1.7.0",
+  "description": "Writes progress and priority frontmatter fields by aggregating task statuses in project notes.",
+  "author": "alc0der",
+  "authorUrl": "",
+  "isDesktopOnly": false
+}
