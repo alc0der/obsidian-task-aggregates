@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "node esbuild.config.mjs",
     "build": "tsc --noEmit --skipLibCheck && node esbuild.config.mjs production",
-    "deploy": "npm run build && cp main.js manifest.json \"/Users/alc0der/Library/Mobile Documents/iCloud~md~obsidian/Documents/engineering-management/.obsidian/plugins/obsidian-task-aggregates/\""
+    "deploy": "npm run build && cp main.js manifest.json \"${OBSIDIAN_PLUGINS_DIR}/obsidian-task-aggregates/\""
   },
   "keywords": [],
   "author": "alc0der",

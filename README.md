@@ -1,5 +1,7 @@
 # obsidian-task-aggregates
 
+[![Generated with Claude Code](https://img.shields.io/badge/generated%20with-Claude%20Code-blueviolet?logo=anthropic)](https://claude.ai/claude-code)
+
 Automatically writes two frontmatter properties to any **project root note** based on the tasks it contains:
 
 - `progress` — the least-progressed status among all non-cancelled tasks
@@ -15,18 +17,21 @@ This lets Obsidian Bases filter and sort project notes by task state without Dat
 ## Installation
 
 ```sh
-npm run deploy
+OBSIDIAN_PLUGINS_DIR="/path/to/your/vault/.obsidian/plugins" npm run deploy
 ```
 
 Then enable **Task Aggregates** in Settings → Community Plugins.
 
 ## Which notes are processed
 
-Only notes where the `project` frontmatter property equals the file's own name (the stem). This identifies project root notes.
+Only notes where the `project` frontmatter property equals the file's own name (the stem). This identifies project root notes. Both plain strings and `[[wikilinks]]` are supported.
 
 ```yaml
-# In "North West.md" — processed
+# In "North West.md" — processed (plain)
 project: North West
+
+# In "North West.md" — processed (wikilink)
+project: "[[North West]]"
 
 # In "meeting-2025.md" — not processed (project points elsewhere)
 project: North West
@@ -54,6 +59,7 @@ The highest-priority emoji found in any non-done task (`🔺` > `⏫` > `🔼` >
 
 - **On file save** — recomputes the saved file immediately
 - **On vault open** — recomputes all project root notes
+- **Command palette** — run *"Task Aggregates: Recompute all project notes"* manually
 
 ## Bases query
 
